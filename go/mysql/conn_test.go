@@ -25,10 +25,48 @@ import (
 	"math/rand"
 	"net"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestIsUnixSocketWithWrappedListener(t *testing.T) {
+	t.Chdir(t.TempDir()) // Keep the Unix socket path short.
+	for _, tc := range []struct {
+		network, address string
+		want             bool
+	}{
+		{"unix", "mysql.sock", true},
+		{"tcp", "127.0.0.1:0", false},
+	} {
+		t.Run(tc.network, func(t *testing.T) {
+			if tc.network == "unix" && runtime.GOOS == "windows" {
+				t.Skip("Unix socket listener unavailable")
+			}
+			listener, err := net.Listen(tc.network, tc.address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			wrapped := struct{ net.Listener }{listener}
+			client, err := net.DialTimeout(tc.network, wrapped.Addr().String(), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			accepted, err := wrapped.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer accepted.Close()
+			c := &Conn{Conn: accepted, listener: &Listener{listener: wrapped}}
+			if got := c.IsUnixSocket(); got != tc.want {
+				t.Errorf("IsUnixSocket() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
 
 func createSocketPair(t *testing.T) (net.Listener, *Conn, *Conn) {
 	// Create a listener.

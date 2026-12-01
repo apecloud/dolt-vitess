@@ -2098,6 +2098,11 @@ func (c *Conn) TLSEnabled() bool {
 
 // IsUnixSocket returns true if this connection is over a Unix socket.
 func (c *Conn) IsUnixSocket() bool {
-	_, ok := c.listener.listener.(*net.UnixListener)
-	return ok
+	if c.listener != nil {
+		if _, ok := c.listener.listener.(*net.UnixListener); ok {
+			return true
+		}
+	}
+	// A shared listener can accept both TCP and Unix connections.
+	return c.Conn != nil && c.Conn.LocalAddr().Network() == "unix"
 }
