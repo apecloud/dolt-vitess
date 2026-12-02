@@ -1084,30 +1084,28 @@ func (c *Conn) LoadInfile(file string) (io.ReadCloser, error) {
 		defer wg.Done()
 		defer c.readLease.release()
 		// Read contents from client response, write it to |writer|.
-		data, err := c.readEphemeralPacket(context.Background())
-		if err != nil {
-			writer.CloseWithError(err)
-			return
-		}
 		var drain bool
-		for len(data) != 0 {
-			if !drain {
-				_, err = writer.Write(data)
-			}
+		for {
+			data, err := c.readEphemeralPacket(context.Background())
 			if err != nil {
-				// The reader was closed prematurely; drain the
-				// file contents from the connection.
-				drain = true
-			}
-			c.recycleReadPacket()
-			data, err = c.readEphemeralPacket(context.Background())
-			if err != nil {
+				// Only an empty packet signals successful completion of the upload.
+				if err == io.EOF {
+					err = io.ErrUnexpectedEOF
+				}
 				writer.CloseWithError(err)
 				return
 			}
-
+			if len(data) == 0 {
+				c.recycleReadPacket()
+				break
+			}
+			if !drain {
+				// If the reader closed early, keep draining the file from the connection.
+				_, err = writer.Write(data)
+				drain = err != nil
+			}
+			c.recycleReadPacket()
 		}
-		c.recycleReadPacket()
 		writer.Close()
 	}()
 	// We use finalizingReader to ensure that the call to |reader.Close()|
